@@ -1,0 +1,1789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Chemical Inventory Management System</title>
+
+  <!-- Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+
+  <!-- ✅ Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
+
+  <style>
+    /* Compact table */
+    table { table-layout: fixed; width: 100%; font-size: 13px; }
+    th, td { padding: 8px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    th { font-weight: 600; }
+
+    /* Column widths */
+    .chem-name-col { max-width: 200px; width: 200px; }
+    .compact-col { width: 80px; }
+    .actions-col { width: 260px; }
+    .batch-col { max-width: 120px; width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .heading-shadow { text-shadow: 2px 2px 5px rgba(0,0,0,0.08); }
+    .small-btn { padding: 6px 8px; font-size: 12px; border-radius: 6px; }
+    .hidden { display: none !important; }
+
+    /* Row highlights */
+    .low-stock { background: linear-gradient(90deg, rgba(255,249,196,0.6), rgba(255,249,196,0.2)); }
+    .reorder { background: linear-gradient(90deg, rgba(254,202,202,0.6), rgba(254,202,202,0.2)); }
+    .in-stock { background: linear-gradient(90deg, rgba(209,250,229,0.6), rgba(209,250,229,0.2)); }
+
+    .always-scroll { overflow-x: auto; }
+    .search-highlight { background: rgba(99,102,241,0.08); }
+
+    /* Splash styles */
+    #splashScreen {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      background: linear-gradient(135deg,#7c3aed,#4338ca);
+      color: white;
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+    }
+    #splashScreen h1 { font-size: 2rem; margin-bottom: 0.5rem; animation: bounce 1.2s infinite; }
+    #splashScreen p { font-size: 1.125rem; animation: bounce 1.2s infinite; animation-delay:.15s; }
+    @keyframes bounce {
+      0%{ transform: translateY(0) }
+      50%{ transform: translateY(-8px) }
+      100%{ transform: translateY(0) }
+    }
+    #googleLoginBtn {
+      margin-top: 20px;
+      padding: 10px 16px;
+      background: white;
+      color: #444;
+      font-weight: bold;
+      border-radius: 8px;
+      display: flex; align-items: center; gap: 8px;
+      cursor: pointer;
+    }
+    #googleLoginBtn img { width: 20px; height: 20px; }
+  </style>
+</head>
+<body class="bg-gradient-to-br from-indigo-100 to-purple-200 min-h-screen p-6">
+
+  <!-- Splash Screen -->
+  <div id="splashScreen" role="dialog" aria-label="Welcome splash">
+    <h1>Welcome to Chemical Inventory Management System</h1>
+    <p>Prepared by Faizan Younas</p>
+    <button id="googleLoginBtn">
+      <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google Logo"/>
+      Login with Google
+    </button>
+  </div>
+
+   <!-- Header / Advanced Search -->
+  <div class="mb-4">
+    <!-- Main Heading with Logo -->
+    <header class="text-indigo-900 p-4 flex items-center justify-center space-x-4 shadow-none bg-transparent">
+      <img src="https://www.engrofertilizers.com/themes/engro/img/logo.png" 
+           alt="Efert Logo" class="h-12 w-auto">
+      <h1 class="text-5xl font-extrabold heading-shadow text-center mb-2">Chemicals Inventory Management System</h1>
+    </header>
+
+    <p class="text-center text-sm text-gray-700 mb-4">Prepared by Faizan Younas</p>
+
+    <div class="max-w-5xl mx-auto">
+      <div class="flex gap-2">
+        <input id="globalSearch" placeholder="Advanced search: type chemical name or batch..." class="flex-1 border p-3 rounded shadow" oninput="debouncedGlobalSearch()" />
+        <button id="viewToggleBtn" onclick="toggleView()" class="bg-purple-700 hover:bg-purple-800 text-white px-4 py-3 rounded small-btn">Switch to Admin View</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Summary Cards (visible to both views) -->
+  <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 max-w-6xl mx-auto">
+    <div class="bg-white p-4 rounded-xl shadow">
+      <h3 class="font-semibold">💰 Fixed Inventory Value</h3>
+      <p id="fixedInventoryValue" class="text-xl font-bold text-indigo-700">Rs 0</p>
+      <p id="fixedInventoryValueWords" class="text-sm text-gray-600 italic"></p>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow">
+      <h3 class="font-semibold">📅 Today Consumption</h3>
+      <p id="dailyConsumption" class="text-xl font-bold text-green-700">Rs 0</p>
+      <p id="dailyConsumptionWords" class="text-sm text-gray-600 italic"></p>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow">
+      <h3 class="font-semibold">📆 This Month Consumption</h3>
+      <p id="monthlyConsumption" class="text-xl font-bold text-blue-700">Rs 0</p>
+      <p id="monthlyConsumptionWords" class="text-sm text-gray-600 italic"></p>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow">
+      <h3 class="font-semibold">📈 This Year Consumption</h3>
+      <p id="yearlyConsumption" class="text-xl font-bold text-red-700">Rs 0</p>
+      <p id="yearlyConsumptionWords" class="text-sm text-gray-600 italic"></p>
+    </div>
+  </div>
+
+  <!-- Charts at top (visible to both views) -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 max-w-6xl mx-auto">
+    <div class="bg-white p-4 rounded-xl shadow">
+      <h3 class="font-semibold text-indigo-700 mb-3">🏷️ Stock Value by Chemical</h3>
+      <canvas id="stockValueChart" height="140"></canvas>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow">
+      <h3 class="font-semibold text-indigo-700 mb-3">💸 Consumption Cost by Chemical</h3>
+      <canvas id="consumptionChart" height="140"></canvas>
+    </div>
+  </div>
+
+  <!-- More Charts (visible to both views) -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 max-w-6xl mx-auto">
+    <div class="bg-white p-4 rounded-xl shadow">
+  <div class="flex justify-between items-center mb-3">
+    <h3 class="font-semibold text-indigo-700">📈 Consumption Trend</h3>
+    <select id="trendSelect" class="border p-1 rounded text-sm" onchange="drawTrendChart()">
+      <option value="daily">Daily (Last 30 Days)</option>
+      <option value="monthly" selected>Monthly (This Year)</option>
+      <option value="yearly">Yearly</option>
+    </select>
+  </div>
+  <canvas id="trendChart" height="160"></canvas>
+</div>
+
+    <div class="bg-white p-4 rounded-xl shadow">
+    <h3 class="font-semibold text-indigo-700 mb-3">🔥 Top 10 Most Consumed Chemicals (This Month)</h3>
+    <canvas id="topChemicalsChart" height="160"></canvas>
+  </div>
+ </div>
+
+  <!-- Main content area -->
+  <div class="max-w-6xl mx-auto space-y-6">
+
+    <!-- Withdraw Section (visible to user and admin) -->
+    <div id="withdrawSection" class="bg-white p-4 rounded-xl shadow">
+      <h2 class="font-semibold text-indigo-700 mb-3">🧾 Withdraw Chemical</h2>
+
+      <div class="grid grid-cols-1 md:grid-cols-5 gap-2">
+        <input id="withdrawSearch" placeholder="Search chemical..." class="border p-2 rounded" oninput="updateWithdrawDropdown()"/>
+        <select id="withdrawChemicalSelect" onchange="populateWithdrawBatches()" class="border p-2 rounded"></select>
+        <select id="withdrawBatchSelect" class="border p-2 rounded"></select>
+        <input id="withdrawUnit" class="border p-2 rounded bg-gray-100" placeholder="Unit" disabled />
+        <input id="withdrawQty" type="number" placeholder="Quantity" class="border p-2 rounded" />
+      </div>
+
+      <div class="mt-3 flex gap-2">
+        <button onclick="withdrawConfirm()" class="bg-yellow-600 hover:bg-yellow-700 text-white px-4 py-2 rounded">Withdraw</button>
+        <button id="revertWithdrawBtn" onclick="revertWithdraw()" class="px-4 py-2 rounded-full bg-green-500 hover:bg-green-600 text-white shadow-md transition hidden" title="Revert the most recent withdrawal">Revert Withdraw</button>
+        <button onclick="openAdminLogin()" id="adminQuickBtn" class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded">Admin Login</button>
+      </div>
+    </div>
+
+    <!-- Admin panel (hidden until login) -->
+    <div id="adminPanel" class="hidden space-y-6">
+
+      <!-- Admin controls -->
+      <div class="bg-white p-4 rounded-xl shadow flex flex-wrap items-center gap-3">
+        <div class="flex gap-2">
+          <input type="file" id="uploadFile" accept=".xlsx,.csv" class="hidden" onchange="uploadExcel(this.files)" />
+          <button onclick="document.getElementById('uploadFile').click()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded small-btn">⬆ Upload Excel</button>
+<button onclick="document.getElementById('uploadConsumptionFile').click()"class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded small-btn">
+  ⬆ Upload Consumption
+</button>
+          <button onclick="downloadExcel()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded small-btn">⬇ Download Excel</button>
+<button onclick="downloadConsumptionExcel()" class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded small-btn">
+  ⬇ Download Consumption
+</button>
+          <button onclick="downloadPDF()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded small-btn">📄 PDF Report</button>
+          <button onclick="exportActivityCSV()" class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded small-btn">Export Activity CSV</button>
+          <button onclick="printInventory()" class="bg-pink-600 hover:bg-pink-700 text-white px-4 py-2 rounded small-btn">🖨 Print Inventory</button>
+        </div>
+
+        <!-- ✅ ADDED: Existing Chemical dropdown -->
+        <div class="ml-auto grid grid-cols-1 md:grid-cols-8 gap-2 items-end">
+          <select id="adminChemicalSelect" onchange="onAdminChemicalSelectChange()" class="border p-2 rounded">
+            <option value="">-- Select Existing Chemical to Update --</option>
+          </select>
+          <input id="chemName" placeholder="Chemical Name" class="border p-2 rounded" />
+          <input id="chemLocation" placeholder="Location" class="border p-2 rounded" />
+          <input id="chemUnit" placeholder="Unit (g, Kg, ml, L)" class="border p-2 rounded" />
+          <input id="chemMinQty" type="number" placeholder="Min Qty" class="border p-2 rounded" />
+          <input id="chemBatch" placeholder="Batch / Lot" class="border p-2 rounded" />
+          <input id="chemQty" type="number" placeholder="Qty" class="border p-2 rounded" />
+          <input id="chemCost" type="number" placeholder="Cost per Unit (Rs)" class="border p-2 rounded" />
+          <div class="col-span-full flex gap-2">
+            <button onclick="addChemical()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded">Add / Update Chemical</button>
+            <button onclick="openSetAdminPassword()" class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded">Set/Change Admin Password</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inventory Table (Admin only) -->
+      <div class="bg-white p-4 rounded-xl shadow always-scroll">
+        <div class="flex flex-wrap gap-2 items-center mb-3">
+          <h3 class="font-semibold text-indigo-700 mr-4">📋 Chemical Inventory (Admin)</h3>
+          <button class="small-btn bg-gray-500 text-white" onclick="setStatusFilter('')">All</button>
+          <button class="small-btn bg-green-600 text-white" onclick="setStatusFilter('In Stock')">In-Stock</button>
+          <button class="small-btn bg-yellow-500 text-white" onclick="setStatusFilter('Low Stock')">Low Stock</button>
+          <button class="small-btn bg-red-500 text-white" onclick="setStatusFilter('Re-order')">Re-order</button>
+        </div>
+
+        <table id="inventoryTable" class="table-auto border border-gray-300 rounded w-full">
+          <thead class="bg-indigo-600 text-white">
+            <tr>
+              <th class="px-3 py-2 chem-name-col">Chemical Name</th>
+              <th class="px-3 py-2 compact-col">Total Qty</th>
+              <th class="px-3 py-2 compact-col">Min Qty</th>
+              <th class="px-3 py-2 compact-col">Unit</th>
+              <th class="px-3 py-2 batch-col">Batches</th>
+              <th class="px-3 py-2">Location</th>
+              <th class="px-3 py-2 compact-col">Cost per Unit</th>
+              <th class="px-3 py-2 compact-col">Status</th>
+              <th class="px-3 py-2 actions-col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+
+      <!-- Activity Log (Admin only) -->
+      <div class="bg-white p-4 rounded-xl shadow">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="font-semibold text-indigo-700">📚 Activity Log</h3>
+          <button onclick="resetActivityLog()" class="bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded small-btn">Reset Activity Log</button>
+        </div>
+        <ul id="activityLog" class="list-disc pl-6 max-h-56 overflow-auto text-sm"></ul>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ----------------------------
+   ✅ Firebase Authentication
+   ---------------------------- */
+const firebaseConfig = {
+  apiKey: "AIzaSyCYBVSxO0bF1YoMnFqqooEUJoYKvOP9PYE",
+  authDomain: "chemical-inventory-app-a8ae3.firebaseapp.com",
+  projectId: "chemical-inventory-app-a8ae3",
+  storageBucket: "chemical-inventory-app-a8ae3.appspot.com",
+  messagingSenderId: "655103302606",
+  appId: "1:655103302606:web:1fc8d13381420ee632a99f"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const provider = new firebase.auth.GoogleAuthProvider();
+
+// ✅ Detect environment
+const isFileProtocol = window.location.protocol === "file:";
+
+// Handle Google login button
+document.getElementById("googleLoginBtn").addEventListener("click", () => {
+  if (isFileProtocol) {
+    // For file:// (offline use)
+    auth.signInWithRedirect(provider);
+  } else {
+    // For http:// or https://
+    auth.signInWithPopup(provider)
+      .then(result => {
+        const user = result.user;
+        console.log("Logged in as:", user.displayName);
+        hideSplash();
+        Swal.fire("Welcome", `Hello ${user.displayName}`, "success");
+      })
+      .catch(error => {
+        console.error(error);
+        Swal.fire("Error", "Google login failed", "error");
+      });
+  }
+});
+
+// Handle redirect results (needed for file://)
+auth.getRedirectResult()
+  .then(result => {
+    if (result.user) {
+      const user = result.user;
+      console.log("Logged in as:", user.displayName);
+      hideSplash();
+      Swal.fire("Welcome", `Hello ${user.displayName}`, "success");
+    }
+  })
+  .catch(error => {
+    if (error && error.code !== "auth/no-auth-event") {
+      console.error(error);
+      Swal.fire("Error", "Google login failed", "error");
+    }
+  });
+
+/* ----------------------------
+   ✅ Splash Hide Function
+   ---------------------------- */
+function hideSplash() {
+  const splash = document.getElementById('splashScreen');
+  if (!splash) return;
+  splash.style.transition = 'opacity 0.9s ease';
+  splash.style.opacity = '0';
+  setTimeout(() => splash.remove(), 900);
+}
+</script>
+
+<!-- 🔽 Keep all your existing scripts exactly as they are -->
+<script>
+<script>
+/* ----------------------------
+   Data & Storage
+   ---------------------------- */
+let inventory = JSON.parse(localStorage.getItem('chemicalInventory')) || [];
+let auditTrail = JSON.parse(localStorage.getItem('auditTrail')) || [];
+let logs = JSON.parse(localStorage.getItem('activityLog')) || [];
+let consumptionByChemical = JSON.parse(localStorage.getItem('consumptionByChemical')) || {};
+let consumptionEvents = JSON.parse(localStorage.getItem('consumptionEvents')) || []; // [{chemical, qty, cost, dateISO}]
+let adminPasswordHash = localStorage.getItem('adminPasswordHash') || null;
+let fixedInventoryValue = parseFloat(localStorage.getItem('fixedInventoryValue') || '0');
+
+// persist lastWithdraw for revert functionality
+let lastWithdraw = JSON.parse(localStorage.getItem('lastWithdraw')) || null;
+
+function saveAll() {
+  localStorage.setItem('chemicalInventory', JSON.stringify(inventory));
+  localStorage.setItem('activityLog', JSON.stringify(logs));
+  localStorage.setItem('consumptionByChemical', JSON.stringify(consumptionByChemical));
+  localStorage.setItem('consumptionEvents', JSON.stringify(consumptionEvents));
+  localStorage.setItem('lastWithdraw', JSON.stringify(lastWithdraw));
+  if (fixedInventoryValue !== undefined && fixedInventoryValue !== null) localStorage.setItem('fixedInventoryValue', String(fixedInventoryValue));
+  localStorage.setItem('adminPasswordHash', adminPasswordHash || '');
+}
+
+/* ----------------------------
+   Hashing utility (SHA-256)
+   ---------------------------- */
+async function sha256hex(message) {
+  const msgUint8 = new TextEncoder().encode(message);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  const hashHex = hashArray.map(b => b.toString(16).padStart(2,'0')).join('');
+  return hashHex;
+}
+
+/* ----------------------------
+   Activity Log
+   ---------------------------- */
+function pushLog(text) {
+  const entry = `${new Date().toLocaleString()}: ${text}`;
+  logs.push(entry);
+  saveAll();
+  renderActivityLog();
+}
+function renderActivityLog() {
+  const ul = document.getElementById('activityLog');
+  if (!ul) return;
+  ul.innerHTML = '';
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const li = document.createElement('li');
+    li.textContent = logs[i];
+    ul.appendChild(li);
+  }
+}
+function resetActivityLog() {
+  if (!confirm('Clear activity log?')) return;
+  logs = [];
+  saveAll();
+  renderActivityLog();
+  alert('Activity log cleared.');
+}
+function exportActivityCSV() {
+  if (!logs.length) { Swal.fire('No logs','Activity log is empty','info'); return; }
+  const rows = [['Timestamp & Activity']];
+  logs.forEach(l => rows.push([l]));
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ActivityLog');
+  XLSX.writeFile(wb, 'activity_log.csv');
+  pushLog('Exported activity log as CSV');
+}
+
+/* ----------------------------
+   Utility / Status
+   ---------------------------- */
+function getStatus(item) {
+  const cur = Number(item['Total Qty'] || 0);
+  const min = Number(item['Min Qty'] || 0);
+  const buffer = 5;
+  if (cur < min) return 'Re-order';
+  if (cur <= (min + buffer)) return 'Low Stock';
+  return 'In Stock';
+}
+function escapeHtml(str) {
+  if (str === undefined || str === null) return '';
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/* ----------------------------
+   Render table / UI (Admin)
+   ---------------------------- */
+let currentAdminFilter = '';
+let statusFilter = ''; // '', 'In Stock', 'Low Stock', 'Re-order'
+
+function setStatusFilter(s){ statusFilter = s || ''; renderTable(); }
+
+function renderTable() {
+  const tbody = document.getElementById('tableBody');
+  if (!tbody) return;
+  tbody.innerHTML = '';
+  inventory.forEach((chem, idx) => {
+    // apply text filter (from global search)
+    if (currentAdminFilter) {
+      const q = currentAdminFilter.toLowerCase();
+      const matchName = (chem['Chemical Name']||'').toLowerCase().includes(q);
+      const matchBatch = chem.batches && chem.batches.some(b => String(b.batchNumber).toLowerCase().includes(q));
+      if (!matchName && !matchBatch) return;
+    }
+
+    const status = getStatus(chem);
+    // apply status filter
+    if (statusFilter && status !== statusFilter) return;
+
+    const batchOptions = (chem.batches || []).map(b => `${b.batchNumber} (${b.qty})`).join(', ');
+    const costStr = Number(chem.Cost || 0).toFixed(2);
+
+    const tr = document.createElement('tr');
+    tr.className = 'border-b hover:bg-indigo-50';
+    if (status === 'Low Stock') tr.classList.add('low-stock');
+    if (status === 'Re-order') tr.classList.add('reorder');
+    if (status === 'In Stock') tr.classList.add('in-stock');
+
+    const q = (document.getElementById('globalSearch') || {}).value.trim().toLowerCase();
+    const highlight = q && ((chem['Chemical Name']||'').toLowerCase().includes(q) || (chem.batches||[]).some(b=>String(b.batchNumber).toLowerCase().includes(q)));
+    if (highlight) tr.classList.add('search-highlight');
+
+    tr.innerHTML = `
+      <td class="px-3 py-2 chem-name-col" title="${escapeHtml(chem['Chemical Name']||'')}">${chem['Chemical Name']||''}</td>
+      <td class="px-3 py-2 compact-col">${Number(chem['Total Qty']||0).toFixed(2)}</td>
+      <td class="px-3 py-2 compact-col">${Number(chem['Min Qty']||0).toFixed(2)}</td>
+      <td class="px-3 py-2 compact-col">${chem['Unit'] || ''}</td>
+      <td class="px-3 py-2 batch-col" title="${escapeHtml(batchOptions)}">${batchOptions}</td>
+      <td class="px-3 py-2">${chem['Location'] || ''}</td>
+      <td class="px-3 py-2 compact-col">Rs ${costStr}</td>
+      <td class="px-3 py-2 compact-col">${status}</td>
+      <td class="px-3 py-2 actions-col">
+        <button class="small-btn bg-green-500 text-white mr-1" onclick="viewChemical(${idx})">View</button>
+        <button class="small-btn bg-blue-500 text-white mr-1" onclick="editChemicalDetails(${idx})">Edit</button>
+        <button class="small-btn bg-yellow-500 text-white mr-1" onclick="openManageBatches(${idx})">Batches</button>
+        <!-- Withdraw button intentionally removed as requested -->
+        <button class="small-btn bg-purple-600 text-white mr-1" onclick="editCost(${idx})">Update Cost</button>
+        <button class="small-btn bg-red-600 text-white" onclick="deleteChemical(${idx})">Delete</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  // update withdraw dropdowns & charts & stats
+  updateWithdrawDropdown();
+  drawStockValueChart();
+  drawConsumptionChart();
+  updateSummaryStats();
+  drawTrendChart();
+  drawTopChemicals();
+  renderActivityLog();
+  updateRevertButtonUI();
+  populateAdminChemicalDropdown(); // ✅ keep dropdown updated
+}
+
+/* ----------------------------
+   Actions: View / Edit / Delete / Batches / Cost
+   ---------------------------- */
+function viewChemical(i) {
+  const chem = inventory[i];
+  Swal.fire({
+    title: `<strong>${chem['Chemical Name']}</strong>`,
+    html: `
+      <div style="text-align:left">
+        <p><strong>Total Qty:</strong> ${Number(chem['Total Qty']).toFixed(2)} ${chem['Unit']||''}</p>
+        <p><strong>Min Qty:</strong> ${Number(chem['Min Qty']).toFixed(2)}</p>
+        <p><strong>Location:</strong> ${chem['Location']||''}</p>
+        <p><strong>Cost per Unit:</strong> Rs ${Number(chem.Cost||0).toFixed(2)}</p>
+        <p><strong>Batches:</strong></p>
+        <ul style="text-align:left">
+          ${(chem.batches||[]).map(b=>`<li><strong>${b.batchNumber}</strong> — Qty: ${b.qty} — Exp: ${b.expiryDate||'-'}</li>`).join('')}
+        </ul>
+      </div>`,
+    width: 700,
+    showCloseButton: true
+  });
+}
+
+function editChemicalDetails(i) {
+  const chem = inventory[i];
+  Swal.fire({
+    title: 'Edit Chemical Details',
+    html:
+      `<input id="sw_name" class="swal2-input" placeholder="Chemical Name" value="${chem['Chemical Name']||''}">
+       <input id="sw_min" class="swal2-input" type="number" placeholder="Min Qty" value="${chem['Min Qty']||0}">
+       <input id="sw_unit" class="swal2-input" placeholder="Unit" value="${chem['Unit']||''}">
+       <input id="sw_loc" class="swal2-input" placeholder="Location" value="${chem['Location']||''}">
+       <input id="sw_cost" class="swal2-input" type="number" placeholder="Cost per Unit" value="${chem['Cost']||0}">
+      `,
+    focusConfirm: false,
+    preConfirm: () => ({
+      name: document.getElementById('sw_name').value,
+      min: parseFloat(document.getElementById('sw_min').value) || 0,
+      unit: document.getElementById('sw_unit').value,
+      location: document.getElementById('sw_loc').value,
+      cost: parseFloat(document.getElementById('sw_cost').value) || 0
+    })
+  }).then((res) => {
+    if (res.isConfirmed) {
+      // adjust fixedInventoryValue if cost changes on existing stock
+      const oldValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+      chem['Chemical Name'] = res.value.name;
+      chem['Min Qty'] = res.value.min;
+      chem['Unit'] = res.value.unit;
+      chem['Location'] = res.value.location;
+      chem['Cost'] = res.value.cost;
+      const newValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+      fixedInventoryValue += (newValue - oldValue);
+
+      pushLog(`Edited chemical details for ${chem['Chemical Name']}`);
+      saveAll();
+      renderTable();
+    }
+  });
+}
+
+function openManageBatches(i) {
+  const chem = inventory[i];
+  const html = `
+    <div style="text-align:left">
+      ${(chem.batches||[]).map((b, idx) => `
+        <div style="border-bottom:1px solid #eee;padding:8px 0;">
+          <b>${b.batchNumber}</b> — Qty: ${b.qty} — Exp: ${b.expiryDate||'-'}
+          <div style="margin-top:6px;">
+            <button onclick="editBatch(${i},${idx})" class="swal2-confirm swal2-styled" style="margin-right:6px">Edit</button>
+            <button onclick="deleteBatch(${i},${idx})" class="swal2-cancel swal2-styled">Delete</button>
+          </div>
+        </div>`).join('')}
+      <hr/>
+      <div style="margin-top:8px;">
+        <input id="newBatchNum" placeholder="New batch number" class="swal2-input" />
+        <input id="newBatchQty" type="number" placeholder="Qty" class="swal2-input" />
+        <input id="newBatchExpiry" type="date" class="swal2-input" />
+        <button onclick="addBatchToChemical(${i})" class="swal2-confirm swal2-styled" style="margin-top:6px">Add Batch</button>
+      </div>
+    </div>
+  `;
+  Swal.fire({ title: `Manage Batches: ${chem['Chemical Name']}`, html, width: 700, showCloseButton: true, showConfirmButton: false });
+}
+function editBatch(i, bIdx) {
+  const b = inventory[i].batches[bIdx];
+  Swal.fire({
+    title: 'Edit Batch',
+    html: `
+      <input id="eb_num" class="swal2-input" value="${b.batchNumber}">
+      <input id="eb_qty" class="swal2-input" type="number" value="${b.qty}">
+      <input id="eb_exp" class="swal2-input" type="date" value="${b.expiryDate||''}">
+    `,
+    preConfirm: () => ({
+      batchNumber: document.getElementById('eb_num').value,
+      qty: parseFloat(document.getElementById('eb_qty').value) || 0,
+      expiryDate: document.getElementById('eb_exp').value
+    })
+  }).then(res => {
+    if (res.isConfirmed) {
+      const chem = inventory[i];
+      const oldValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+      chem['Total Qty'] += (res.value.qty - b.qty);
+      b.batchNumber = res.value.batchNumber;
+      b.qty = res.value.qty;
+      b.expiryDate = res.value.expiryDate;
+      const newValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+      fixedInventoryValue += (newValue - oldValue);
+
+      pushLog(`Edited batch ${b.batchNumber} of ${chem['Chemical Name']}`);
+      saveAll();
+      renderTable();
+      Swal.close();
+    }
+  });
+}
+function deleteBatch(i, bIdx) {
+  const chem = inventory[i];
+  const b = chem.batches[bIdx];
+  if (!confirm(`Delete batch ${b.batchNumber}?`)) return;
+  const oldValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+  chem['Total Qty'] -= b.qty;
+  chem.batches.splice(bIdx, 1);
+  const newValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+  fixedInventoryValue += (newValue - oldValue);
+
+  pushLog(`Deleted batch ${b.batchNumber} of ${chem['Chemical Name']}`);
+  saveAll();
+  renderTable();
+}
+function addBatchToChemical(i) {
+  const num = document.getElementById('newBatchNum').value.trim();
+  const qty = parseFloat(document.getElementById('newBatchQty').value) || 0;
+  const exp = document.getElementById('newBatchExpiry').value || '';
+  if (!num || qty <= 0) { Swal.fire('Error','Provide batch number and qty','error'); return; }
+  const chem = inventory[i];
+  const oldValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+
+  inventory[i].batches.push({ batchNumber: num, qty, expiryDate: exp });
+  inventory[i]['Total Qty'] += qty;
+
+  const newValue = Number(inventory[i]['Total Qty']||0) * Number(inventory[i]['Cost']||0);
+  fixedInventoryValue += (newValue - oldValue);
+
+  pushLog(`Added batch ${num} to ${inventory[i]['Chemical Name']}`);
+  saveAll();
+  renderTable();
+  Swal.close();
+}
+function deleteChemical(i) {
+  const name = inventory[i]['Chemical Name'];
+  if (!confirm(`Delete ${name} and all its batches?`)) return;
+  const chem = inventory[i];
+  const delta = - Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+  fixedInventoryValue += delta;
+
+  inventory.splice(i,1);
+  pushLog(`Deleted chemical ${name}`);
+  saveAll();
+  renderTable();
+}
+function editCost(i) {
+  const chem = inventory[i];
+  Swal.fire({
+    title: `Update Cost per Unit — ${chem['Chemical Name']}`,
+    input: 'number',
+    inputLabel: 'Cost per Unit (Rs)',
+    inputValue: Number(chem.Cost || 0),
+    showCancelButton: true
+  }).then(res => {
+    if (res.isConfirmed) {
+      const oldValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+      chem.Cost = parseFloat(res.value) || 0;
+      const newValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+      fixedInventoryValue += (newValue - oldValue);
+
+      pushLog(`Updated cost per Unit for ${chem['Chemical Name']} to Rs ${chem.Cost.toFixed(2)}`);
+      saveAll();
+      renderTable();
+    }
+  });
+}
+/* ----------------------------
+   Batch-selection FIX
+   ---------------------------- */
+function updateWithdrawDropdown() {
+  const sel = document.getElementById('withdrawChemicalSelect');
+  if (!sel) return;
+  const search = (document.getElementById('withdrawSearch') || {}).value || '';
+  sel.innerHTML = '<option value="">Select Chemical</option>';
+  const names = inventory.map(c => c['Chemical Name']);
+  const lower = search.trim().toLowerCase();
+  const exact = [], starts = [], includes = [];
+  names.forEach(n => {
+    const l = (n||'').toLowerCase();
+    if (!lower) starts.push(n);
+    else if (l === lower) exact.push(n);
+    else if (l.startsWith(lower)) starts.push(n);
+    else if (l.includes(lower)) includes.push(n);
+  });
+  const ordered = exact.concat(starts, includes);
+  ordered.forEach(n => { 
+    const opt = document.createElement('option'); 
+    opt.value = n; 
+    opt.textContent = n; 
+    sel.appendChild(opt); 
+  });
+  populateWithdrawBatches();
+}
+
+function populateWithdrawBatches() {
+  const name = document.getElementById('withdrawChemicalSelect')?.value;
+  const batchSel = document.getElementById('withdrawBatchSelect');
+  const unitInput = document.getElementById('withdrawUnit');
+  if (!batchSel || !unitInput) return;
+  batchSel.innerHTML = '<option value="">Select Batch</option>';
+  unitInput.value = '';
+  if (!name) return;
+
+  const chem = inventory.find(c => c['Chemical Name'] === name);
+  if (!chem) return;
+
+  const totalQty = Number(chem['Total Qty'] || 0).toFixed(2);
+
+  (chem.batches || []).forEach((b, idx) => { 
+    const opt = document.createElement('option'); 
+    opt.value = b.batchNumber; 
+    // ✅ Show total qty only with the first batch
+    opt.textContent = idx === 0 
+      ? `${b.batchNumber} (Total: ${totalQty} ${chem.Unit || ''})`
+      : b.batchNumber;
+    batchSel.appendChild(opt); 
+  });
+
+  unitInput.value = chem.Unit || '';
+}
+
+
+function withdrawConfirm() {
+  const chemName = document.getElementById('withdrawChemicalSelect')?.value;
+  const batchNum = document.getElementById('withdrawBatchSelect')?.value;
+  const qty = parseFloat(document.getElementById('withdrawQty')?.value) || 0;
+  if (!chemName || !batchNum || qty <= 0) { Swal.fire('Error','Select chemical, batch and quantity','error'); return; }
+  const chemIdx = inventory.findIndex(c => c['Chemical Name'] === chemName);
+  if (chemIdx === -1) { Swal.fire('Error','Chemical not found','error'); return; }
+  const chem = inventory[chemIdx];
+  const batch = (chem.batches || []).find(b => b.batchNumber === batchNum);
+  if (!batch) { Swal.fire('Error','Batch not found','error'); return; }
+  if (batch.qty < qty) { Swal.fire('Error','Insufficient batch qty','error'); return; }
+
+  Swal.fire({
+    title: `Withdraw ${qty} ${chem.Unit || ''} from ${chemName}?`,
+    input: 'text',
+    inputPlaceholder: 'Note (optional)',
+    showCancelButton: true,
+    confirmButtonText: 'Confirm'
+  }).then(res => {
+    if (!res.isConfirmed) return;
+    batch.qty -= qty;
+    chem['Total Qty'] -= qty;
+
+    const unitCost = Number(chem.Cost || 0);
+    const cost = unitCost * qty;
+
+    // Update per-chemical totals (for bar chart)
+    consumptionByChemical[chemName] = (consumptionByChemical[chemName] || 0) + cost;
+
+    // Append detailed event for daily/monthly/yearly + top 10/month
+    const event = { chemical: chemName, qty, cost, unitCost, dateISO: new Date().toISOString() };
+    consumptionEvents.push(event);
+
+    // Save last withdraw for quick revert (persisted)
+    lastWithdraw = {
+      chemical: chemName,
+      batchNumber: batchNum,
+      qty,
+      cost,
+      unitCost,
+      dateISO: event.dateISO
+    };
+    localStorage.setItem('lastWithdraw', JSON.stringify(lastWithdraw));
+
+    // fixedInventoryValue decreases by cost of withdrawn qty from stock value
+    fixedInventoryValue -= cost;
+
+    pushLog(`Withdrawn ${qty} ${chem.Unit||''} from ${chemName} (Batch ${batchNum}) — Cost Rs ${cost.toFixed(2)}${res.value? ' - Note: '+res.value : ''}`);
+    saveAll();
+
+    // Instant UI refresh
+    renderTable();
+    Swal.fire('Success','Withdrawal recorded and charts updated.','success');
+  });
+}
+
+/* ----------------------------
+   Revert Withdraw
+   - Reverts the most recent stored lastWithdraw
+   ---------------------------- */
+function updateRevertButtonUI() {
+  const btn = document.getElementById('revertWithdrawBtn');
+  if (!btn) return;
+  if (lastWithdraw && lastWithdraw.chemical) {
+    btn.classList.remove('hidden');
+    btn.disabled = false;
+  } else {
+    btn.classList.add('hidden');
+    btn.disabled = true;
+  }
+}
+
+function revertWithdraw() {
+  if (!lastWithdraw) { Swal.fire('No action','No withdrawal to revert','info'); return; }
+
+  const lw = lastWithdraw;
+  const chem = inventory.find(c => c['Chemical Name'] === lw.chemical);
+  if (!chem) {
+    Swal.fire('Error','Original chemical no longer exists','error');
+    lastWithdraw = null;
+    localStorage.removeItem('lastWithdraw');
+    updateRevertButtonUI();
+    saveAll();
+    return;
+  }
+
+  // restore qty to batch (if batch exists) otherwise add new batch record
+  let batch = (chem.batches || []).find(b => b.batchNumber === lw.batchNumber);
+  if (batch) {
+    batch.qty = Number(batch.qty || 0) + Number(lw.qty || 0);
+  } else {
+    chem.batches = chem.batches || [];
+    chem.batches.push({ batchNumber: lw.batchNumber, qty: lw.qty, expiryDate: '' });
+  }
+  chem['Total Qty'] = Number(chem['Total Qty'] || 0) + Number(lw.qty || 0);
+
+  // subtract consumptionByChemical
+  consumptionByChemical[lw.chemical] = (consumptionByChemical[lw.chemical] || 0) - Number(lw.cost || 0);
+  if (consumptionByChemical[lw.chemical] <= 0) delete consumptionByChemical[lw.chemical];
+
+  // remove one matching consumption event (the last matching one)
+  for (let i = consumptionEvents.length - 1; i >= 0; i--) {
+    const ev = consumptionEvents[i];
+    if (ev.chemical === lw.chemical && Math.abs(ev.cost - lw.cost) < 0.0001 && Math.abs(ev.qty - lw.qty) < 0.0001 && ev.dateISO === lw.dateISO) {
+      consumptionEvents.splice(i, 1);
+      break;
+    }
+  }
+
+  // fixedInventoryValue increases back by the reverted cost
+  fixedInventoryValue += Number(lw.cost || 0);
+
+  pushLog(`Reverted withdrawal: restored ${lw.qty} of ${lw.chemical} (Batch ${lw.batchNumber})`);
+  // clear lastWithdraw
+  lastWithdraw = null;
+  localStorage.removeItem('lastWithdraw');
+  saveAll();
+  renderTable();
+  Swal.fire('Reverted','Withdrawal successfully reverted','success');
+}
+
+/* ----------------------------
+   Excel Upload / Download / PDF / Print
+   ---------------------------- */
+/* ----------------------------
+   Excel Upload / Download / PDF / Print
+   ---------------------------- */
+/* ----------------------------
+   Excel Upload / Download / PDF / Print
+   ---------------------------- */
+async function uploadExcel(evt) {
+  try {
+    const fileInput = evt?.target || document.getElementById("uploadFile");
+    if (!fileInput || !fileInput.files || !fileInput.files[0]) {
+      Swal.fire("Error", "No file selected", "error");
+      return;
+    }
+    const file = fileInput.files[0];
+
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      try {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, { type: "array" });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const json = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+        if (!json || json.length <= 1) {
+          Swal.fire("Empty file", "No data found", "warning");
+          return;
+        }
+
+        const newInventory = [];
+        for (let i = 1; i < json.length; i++) {
+          const row = json[i];
+          if (!row || !row[0]) continue; // skip empty rows
+
+          const name = String(row[0]).trim();
+          const location = row[1] || "N/A";
+          const batchString = row[2] ? String(row[2]).trim() : "";
+          const qty = parseFloat(row[3]) || 0;
+          const minQty = parseFloat(row[4]) || 0;
+          const unit = row[5] || "N/A";
+          const expiryDate = row[6] || "";
+          const cost = parseFloat(row[7]) || 0;
+
+          // ✅ Split batches (store only labels, no qty per batch)
+          const batchNumbers = batchString
+            ? batchString.split(/[\s,;]+/).filter(Boolean)
+            : ["N/A"];
+
+          let chem = newInventory.find((c) => c["Chemical Name"] === name);
+          if (!chem) {
+            chem = {
+              "Chemical Name": name,
+              "Total Qty": qty,
+              "Min Qty": minQty,
+              Unit: unit,
+              Location: location,
+              Cost: cost,
+              batches: [],
+            };
+            newInventory.push(chem);
+          } else {
+            chem["Total Qty"] += qty; // total qty aggregated if same chemical repeats
+          }
+
+          batchNumbers.forEach((bn) => {
+            if (!chem.batches.some((b) => b.batchNumber === bn)) {
+              chem.batches.push({ batchNumber: bn, expiryDate });
+            }
+          });
+        }
+
+        inventory = newInventory;
+
+        // Recompute fixed inventory value only if not set
+        if (!fixedInventoryValue || fixedInventoryValue === 0) {
+          fixedInventoryValue = inventory.reduce(
+            (sum, c) =>
+              sum + (Number(c["Total Qty"] || 0) * Number(c["Cost"] || 0)),
+            0
+          );
+          localStorage.setItem(
+            "fixedInventoryValue",
+            String(fixedInventoryValue)
+          );
+        }
+
+        pushLog("Excel imported: inventory replaced with batch labels only.");
+        saveAll();
+        renderTable();
+        populateAdminChemicalDropdown();
+
+        Swal.fire("Success", "Excel uploaded and inventory updated.", "success");
+      } catch (err) {
+        console.error(err);
+        Swal.fire("Error", "Failed to parse Excel file", "error");
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  } catch (err) {
+    console.error(err);
+    Swal.fire("Error", "Unexpected upload error", "error");
+  }
+}
+/* ----------------------------
+   Download PDF with Charts
+   ---------------------------- */
+/* ----------------------------
+   Download PDF (Summary + Charts)
+   ---------------------------- */
+/* ----------------------------
+   Download PDF (Summary + Charts)
+   ---------------------------- */
+
+function downloadPDF() {
+  try {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF('l', 'pt', 'a4');
+
+    // Header
+    doc.setFontSize(16);
+    doc.text('Chemical Inventory Report', 40, 40);
+
+    // Status counts
+    const counts = { 'In Stock':0, 'Low Stock':0, 'Re-order':0 };
+    inventory.forEach(c => counts[getStatus(c)]++);
+    const totalChemicals = inventory.length;
+
+    doc.setFontSize(11);
+    doc.text(`Total Chemicals: ${totalChemicals}`, 40, 65);
+    doc.text(`In-Stock: ${counts['In Stock']}    Low Stock: ${counts['Low Stock']}    Re-order: ${counts['Re-order']}`, 40, 82);
+
+    // Top highest consumption chemicals (overall)
+    const pairs = Object.entries(consumptionByChemical).sort((a,b)=>b[1]-a[1]).slice(0, 15); // top 15 for PDF
+    const body = pairs.map(([name, total]) => {
+      const chem = inventory.find(c => c['Chemical Name'] === name) || {};
+      const unitCost = Number(chem.Cost || 0);
+      return [name, `Rs ${unitCost.toFixed(2)}`, `Rs ${Number(total||0).toFixed(2)}`];
+    });
+
+    doc.autoTable({
+      head: [['Highest Consumption Chemicals', 'Unit Cost (Rs)', 'Total Consumed Cost (Rs)']],
+      body,
+      startY: 105,
+      styles: { fontSize: 9 }
+    });
+
+    // Append charts (convert canvases to images)
+    const trendCanvas = document.getElementById('monthlyTrendChart');
+    const topCanvas = document.getElementById('topChemicalsChart');
+    const consCanvas = document.getElementById('consumptionChart');
+
+    let y = doc.autoTable.previous ? doc.autoTable.previous.finalY + 20 : 140;
+
+    if (trendCanvas) {
+      const img = trendCanvas.toDataURL('image/png', 1.0);
+      doc.text('Monthly Consumption Trend', 40, y);
+      doc.addImage(img, 'PNG', 40, y+10, 360, 180);
+    }
+    if (topCanvas) {
+      const img2 = topCanvas.toDataURL('image/png', 1.0);
+      doc.text('Top 10 Most Consumed (This Month)', 420, y);
+      doc.addImage(img2, 'PNG', 420, y+10, 360, 180);
+      y += 210;
+    } else {
+      y += 10;
+    }
+    if (consCanvas) {
+      const img3 = consCanvas.toDataURL('image/png', 1.0);
+      doc.text('Consumption by Chemical (All Time)', 40, y);
+      doc.addImage(img3, 'PNG', 40, y+10, 360, 180);
+    }
+
+    doc.save('chemical_inventory_report.pdf');
+    pushLog('Downloaded PDF report');
+  } catch (err) {
+    console.error(err);
+    Swal.fire('Error','PDF generation failed','error');
+  }
+}
+
+
+/* ----------------------------
+   Charts
+   ---------------------------- */
+let stockValueChart = null;
+let consumptionChart = null;
+let monthlyTrendChart = null;
+let topChemicalsChart = null;
+
+function drawStockValueChart() {
+  const ctx = document.getElementById('stockValueChart')?.getContext('2d');
+  if (!ctx) return;
+  if (stockValueChart) stockValueChart.destroy();
+  stockValueChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: inventory.map(c => c['Chemical Name']),
+      datasets: [{
+        label: 'Stock Value (Rs)',
+        data: inventory.map(c => Number(c['Total Qty']||0) * Number(c['Cost']||0)),
+        backgroundColor: 'rgba(99,102,241,0.7)'
+      }]
+    },
+    options: { plugins:{legend:{display:false}}, scales:{ y:{ beginAtZero:true } } }
+  });
+}
+
+function drawConsumptionChart() {
+  const ctx = document.getElementById('consumptionChart')?.getContext('2d');
+  if (!ctx) return;
+  const labels = Object.keys(consumptionByChemical);
+  const data = labels.map(l => Number(consumptionByChemical[l] || 0));
+  if (consumptionChart) consumptionChart.destroy();
+  consumptionChart = new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets: [{ label:'Consumption Cost (Rs)', data, backgroundColor:'rgba(244,63,94,0.7)' }] },
+    options: { plugins:{legend:{display:false}}, scales:{ y:{ beginAtZero:true } } }
+  });
+}
+
+/* Monthly trend for current year */
+let trendChart = null;
+
+/* Generic consumption trend chart */
+function drawTrendChart() {
+  const ctx = document.getElementById('trendChart')?.getContext('2d');
+  if (!ctx) return;
+
+  const mode = document.getElementById('trendSelect')?.value || 'monthly';
+  let labels = [], data = [];
+
+  if (mode === 'daily') {
+    // Last 30 days
+    const today = new Date();
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const dayStr = d.toDateString();
+      labels.push(d.toLocaleDateString(undefined,{month:'short',day:'numeric'}));
+      const total = consumptionEvents
+        .filter(ev => new Date(ev.dateISO).toDateString() === dayStr)
+        .reduce((sum, ev) => sum + Number(ev.cost||0), 0);
+      data.push(total);
+    }
+  } else if (mode === 'monthly') {
+    // Current year by month
+    const year = new Date().getFullYear();
+    labels = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    data = new Array(12).fill(0);
+    consumptionEvents.forEach(ev => {
+      const d = new Date(ev.dateISO);
+      if (d.getFullYear() === year) data[d.getMonth()] += Number(ev.cost||0);
+    });
+  } else if (mode === 'yearly') {
+    // Yearly totals
+    const yearTotals = {};
+    consumptionEvents.forEach(ev => {
+      const d = new Date(ev.dateISO);
+      const y = d.getFullYear();
+      yearTotals[y] = (yearTotals[y]||0) + Number(ev.cost||0);
+    });
+    labels = Object.keys(yearTotals).sort((a,b)=>a-b);
+    data = labels.map(y => yearTotals[y]);
+  }
+
+  if (trendChart) trendChart.destroy();
+  trendChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Consumption (Rs)',
+        data,
+        borderColor: '#4f46e5',
+        backgroundColor: 'rgba(79,70,229,0.2)',
+        fill: true,
+        tension: 0.3
+      }]
+    },
+    options: { plugins:{legend:{display:false}}, scales:{ y:{ beginAtZero:true } } }
+  });
+}
+
+/* Top 10 Most Consumed chemicals (this month) */
+function drawTopChemicals(){
+  const ctx = document.getElementById('topChemicalsChart')?.getContext('2d');
+  if (!ctx) return;
+  const now = new Date();
+  const m = now.getMonth(), y = now.getFullYear();
+  const totals = {};
+  consumptionEvents.forEach(ev=>{
+    const d = new Date(ev.dateISO);
+    if (d.getMonth()===m && d.getFullYear()===y) {
+      totals[ev.chemical] = (totals[ev.chemical]||0) + Number(ev.cost||0);
+    }
+  });
+  const top = Object.entries(totals).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  if (topChemicalsChart) topChemicalsChart.destroy();
+  topChemicalsChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: top.map(t=>t[0]),
+      datasets: [{ label:'Cost (Rs)', data: top.map(t=>t[1]), backgroundColor:'rgba(16,185,129,0.7)' }]
+    },
+    options: { plugins:{legend:{display:false}}, scales:{ y:{ beginAtZero:true } } }
+  });
+}
+
+/* ----------------------------
+   Admin Login / Toggle (hashed password)
+   ---------------------------- */
+
+async function toggleView() {
+  const adminPanel = document.getElementById('adminPanel');
+  const withdraw = document.getElementById('withdrawSection');
+  const btn = document.getElementById('viewToggleBtn');
+
+  if (!adminPanel.classList.contains('hidden')) {
+    // Switch to user view
+    adminPanel.classList.add('hidden');
+    withdraw.classList.remove('hidden');
+    btn.textContent = 'Switch to Admin View';
+    return;
+  }
+
+  // Ask for password with "Forgot Password?" option
+  const { value: inputPass, dismiss } = await Swal.fire({
+    title: 'Admin Login',
+    input: 'password',
+    inputLabel: 'Enter admin password',
+    showCancelButton: true,
+    showDenyButton: true,
+    denyButtonText: 'Forgot Password?'
+  });
+
+  if (dismiss === Swal.DismissReason.cancel) return;
+
+  // Handle "Forgot Password?"
+  if (dismiss === 'deny') {
+    const confirmReset = await Swal.fire({
+      title: 'Reset Password?',
+      text: 'This will reset admin password back to default: 123',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Yes, reset it'
+    });
+    if (confirmReset.isConfirmed) {
+      localStorage.removeItem('adminPasswordHash');
+      localStorage.removeItem('adminPasswordPlain');
+      Swal.fire('Reset Done','Password reset to default: 123','success');
+    }
+    return;
+  }
+
+  if (!inputPass) return;
+
+  // Hash the entered password
+  const enteredHash = await sha256hex(inputPass);
+
+  // Get saved hash (if not set, fallback to default "123")
+  const savedHash = localStorage.getItem('adminPasswordHash');
+  const defaultHash = await sha256hex("123");
+
+  if (enteredHash === savedHash || enteredHash === defaultHash) {
+    // ✅ Correct password
+    adminPanel.classList.remove('hidden');
+    withdraw.classList.add('hidden');
+    btn.textContent = 'Switch to User View';
+    renderTable();
+    Swal.fire('Welcome','Admin view opened.','success');
+  } else {
+    Swal.fire('Denied','Incorrect password','error');
+  }
+}
+
+async function openSetAdminPassword() {
+  const { value: pass } = await Swal.fire({
+    title: 'Set/Change Admin Password',
+    input: 'password',
+    inputLabel: 'Enter new admin password',
+    showCancelButton: true
+  });
+  if (pass) {
+    const adminPasswordHash = await sha256hex(pass);
+    localStorage.setItem('adminPasswordHash', adminPasswordHash);
+
+    // Store plain password for recovery
+    localStorage.setItem('adminPasswordPlain', pass);
+
+    Swal.fire('Saved','Admin password updated','success');
+  }
+}
+
+function showCurrentPassword() {
+  const savedPlain = localStorage.getItem("adminPasswordPlain");
+  if (savedPlain) {
+    Swal.fire("Current Password", "🔑 " + savedPlain, "info");
+  } else {
+    Swal.fire("Current Password", "Default: 123", "info");
+  }
+}
+
+/* ----------------------------
+   ✅ Admin dropdown helpers
+   ---------------------------- */
+function populateAdminChemicalDropdown() {
+  const sel = document.getElementById('adminChemicalSelect');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">-- Select Existing Chemical to Update --</option>';
+  const names = inventory.map(c => c['Chemical Name']).filter(Boolean).sort((a,b)=>a.localeCompare(b));
+  names.forEach(n => {
+    const opt = document.createElement('option');
+    opt.value = n;
+    opt.textContent = n;
+    sel.appendChild(opt);
+  });
+  // keep previous selection if still exists
+  if (names.includes(prev)) sel.value = prev;
+}
+function onAdminChemicalSelectChange() {
+  const name = document.getElementById('adminChemicalSelect').value;
+  if (!name) return;
+  const chem = inventory.find(c => c['Chemical Name'] === name);
+  if (!chem) return;
+  // prefill fields to help update
+  document.getElementById('chemName').value = chem['Chemical Name'] || '';
+  document.getElementById('chemLocation').value = chem['Location'] || '';
+  document.getElementById('chemUnit').value = chem['Unit'] || '';
+  document.getElementById('chemMinQty').value = chem['Min Qty'] || 0;
+  document.getElementById('chemCost').value = chem['Cost'] || 0;
+  // batch & qty are per update — leave empty
+  document.getElementById('chemBatch').value = '';
+  document.getElementById('chemQty').value = '';
+}
+
+/* ----------------------------
+   Add chemical (Admin)
+   ---------------------------- */
+function addChemical() {
+  const selectedName = (document.getElementById('adminChemicalSelect').value || '').trim();
+  const nameInput = (document.getElementById('chemName').value || '').trim();
+  const location = (document.getElementById('chemLocation').value || '').trim();
+  const unit = (document.getElementById('chemUnit').value || '').trim();
+  const minQty = parseFloat(document.getElementById('chemMinQty').value) || 0;
+  const batch = (document.getElementById('chemBatch').value || '').trim();
+  const qty = parseFloat(document.getElementById('chemQty').value) || 0;
+  const costStr = (document.getElementById('chemCost').value || '').trim();
+  const cost = costStr === '' ? null : (parseFloat(costStr) || 0); // detect if user intended to update cost
+
+  if (!selectedName && (!nameInput || !batch)) { Swal.fire('Error','Provide chemical name and batch for new chemical','error'); return; }
+
+  if (selectedName) {
+    // Update existing chemical
+    const chem = inventory.find(c => c['Chemical Name'] === selectedName);
+    if (!chem) { Swal.fire('Error','Selected chemical not found','error'); return; }
+
+    const oldValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+
+    // Optional field updates
+    if (nameInput && nameInput !== selectedName) chem['Chemical Name'] = nameInput;
+    if (unit) chem['Unit'] = unit;
+    if (minQty) chem['Min Qty'] = minQty;
+    if (location) chem['Location'] = location;
+
+    // Add quantity to a batch if provided
+    if (qty > 0) {
+      if (!batch) { Swal.fire('Batch required','Provide Batch / Lot when adding quantity','warning'); return; }
+      chem.batches = chem.batches || [];
+      chem.batches.push({ batchNumber: batch, qty, expiryDate: '' });
+      chem['Total Qty'] = Number(chem['Total Qty'] || 0) + qty;
+    }
+
+    // Update cost if user entered a value
+    if (cost !== null) {
+      chem['Cost'] = Number(cost);
+    }
+
+    // Recalculate fixedInventoryValue by delta of this chemical’s value
+    const newValue = Number(chem['Total Qty']||0) * Number(chem['Cost']||0);
+    fixedInventoryValue += (newValue - oldValue);
+
+    pushLog(`Updated chemical ${chem['Chemical Name']} (${qty>0?('added '+qty+' '+(chem['Unit']||'')):'no qty change'})${cost!==null?(', cost set to Rs '+Number(chem['Cost']).toFixed(2)) : ''}`);
+  } else {
+    // Add new chemical
+    const newChem = {
+      'Chemical Name': nameInput,
+      'Total Qty': qty,
+      'Min Qty': minQty,
+      'Unit': unit,
+      'Location': location,
+      'Cost': Number(cost ?? 0),
+      'batches': [{ batchNumber: batch, qty, expiryDate: '' }]
+    };
+    inventory.push(newChem);
+
+    // Increase fixedInventoryValue by new stock value
+    fixedInventoryValue = Number(fixedInventoryValue || 0) + (Number(qty||0) * Number(newChem['Cost']||0));
+    pushLog(`Added new chemical ${nameInput} (Batch ${batch})`);
+  }
+
+  saveAll();
+  renderTable();
+  populateAdminChemicalDropdown();
+
+  // clear inputs
+  ['chemName','chemLocation','chemUnit','chemMinQty','chemBatch','chemQty','chemCost'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const sel = document.getElementById('adminChemicalSelect');
+  if (sel) sel.value = '';
+}
+
+/* ----------------------------
+   Global search
+   ---------------------------- */
+function debouncedGlobalSearch() {
+  clearTimeout(window._globalSearchTimer);
+  window._globalSearchTimer = setTimeout(performGlobalSearch, 250);
+}
+function performGlobalSearch() {
+  const q = (document.getElementById('globalSearch') || {}).value.trim().toLowerCase();
+  currentAdminFilter = q;
+  // update withdraw selection: pick best match
+  const names = inventory.map(c => c['Chemical Name']);
+  const exact = [], starts = [], includes = [];
+  names.forEach(n => {
+    const l = (n||'').toLowerCase();
+    if (l === q) exact.push(n);
+    else if (l.startsWith(q)) starts.push(n);
+    else if (l.includes(q)) includes.push(n);
+  });
+  const combined = exact.concat(starts, includes);
+  const sel = document.getElementById('withdrawChemicalSelect');
+  if (sel && combined.length > 0) {
+    sel.value = combined[0];
+    populateWithdrawBatches();
+  }
+  renderTable();
+}
+
+/* ----------------------------
+   Number to Words Helper
+   ---------------------------- */
+function numberToWords(num) {
+  if (num === 0) return "zero";
+
+  const ones = ["", "one", "two", "three", "four", "five", "six", "seven",
+                "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+                "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+  const tens = ["", "", "twenty", "thirty", "forty", "fifty",
+                "sixty", "seventy", "eighty", "ninety"];
+
+  function convert(n) {
+    if (n < 20) return ones[n];
+    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 ? " " + ones[n % 10] : "");
+    if (n < 1000) return ones[Math.floor(n / 100)] + " hundred" + (n % 100 ? " " + convert(n % 100) : "");
+    if (n < 100000) return convert(Math.floor(n / 1000)) + " thousand" + (n % 1000 ? " " + convert(n % 1000) : "");
+    if (n < 10000000) return convert(Math.floor(n / 100000)) + " lakh" + (n % 100000 ? " " + convert(n % 100000) : "");
+    return convert(Math.floor(n / 10000000)) + " crore" + (n % 10000000 ? " " + convert(n % 10000000) : "");
+  }
+
+  return convert(Math.floor(num));
+}
+
+/* ----------------------------
+   Summary stats (Daily/Monthly/Yearly + Fixed value)
+   ---------------------------- */
+function updateSummaryStats(){
+  // ✅ Always recalc fixed inventory value from inventory
+  fixedInventoryValue = inventory.reduce(
+    (sum, c) => sum + (Number(c["Total Qty"]||0) * Number(c["Cost"]||0)),
+    0
+  );
+  localStorage.setItem("fixedInventoryValue", String(fixedInventoryValue));
+
+  const fixedEl = document.getElementById("fixedInventoryValue");
+  if (fixedEl) fixedEl.textContent = "Rs " + (fixedInventoryValue||0).toFixed(2);
+  const fixedWordsEl = document.getElementById("fixedInventoryValueWords");
+  if (fixedWordsEl) fixedWordsEl.textContent = numberToWords(Math.round(fixedInventoryValue||0));
+
+  const now = new Date();
+  const todayStr = now.toDateString();
+  const mon = now.getMonth();
+  const yr = now.getFullYear();
+
+  let daily=0, monthly=0, yearly=0;
+  consumptionEvents.forEach(ev=>{
+    const d = new Date(ev.dateISO);
+    if (d.toDateString()===todayStr) daily += Number(ev.cost||0);
+    if (d.getMonth()===mon && d.getFullYear()===yr) monthly += Number(ev.cost||0);
+    if (d.getFullYear()===yr) yearly += Number(ev.cost||0);
+  });
+
+  const dailyEl = document.getElementById("dailyConsumption");
+  if (dailyEl) dailyEl.textContent = "Rs " + daily.toFixed(2);
+  const dailyWordsEl = document.getElementById("dailyConsumptionWords");
+  if (dailyWordsEl) dailyWordsEl.textContent = numberToWords(Math.round(daily));
+
+  const monthlyEl = document.getElementById("monthlyConsumption");
+  if (monthlyEl) monthlyEl.textContent = "Rs " + monthly.toFixed(2);
+  const monthlyWordsEl = document.getElementById("monthlyConsumptionWords");
+  if (monthlyWordsEl) monthlyWordsEl.textContent = numberToWords(Math.round(monthly));
+
+  const yearlyEl = document.getElementById("yearlyConsumption");
+  if (yearlyEl) yearlyEl.textContent = "Rs " + yearly.toFixed(2);
+  const yearlyWordsEl = document.getElementById("yearlyConsumptionWords");
+  if (yearlyWordsEl) yearlyWordsEl.textContent = numberToWords(Math.round(yearly));
+}
+/* ----------------------------
+   Print Inventory
+   ---------------------------- */
+function printInventory() {
+  const win = window.open('', '', 'width=900,height=650');
+  let html = `
+    <html><head><title>Inventory Print</title>
+    <style>
+      table { border-collapse: collapse; width: 100%; font-size: 12px; }
+      th, td { border: 1px solid #ccc; padding: 4px; text-align: left; }
+      th { background: #f3f4f6; }
+      h2 { text-align:center; }
+    </style>
+    </head><body>
+      <h2>Chemical Inventory</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Chemical Name</th>
+            <th>Total Qty</th>
+            <th>Unit</th>
+            <th>Min Qty</th>
+            <th>Batches</th>
+            <th>Location</th>
+            <th>Cost/Unit</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>`;
+  inventory.forEach(c => {
+    const status = getStatus(c);
+    const batchList = (c.batches || []).map(b => b.batchNumber).join(', ');
+    html += `<tr>
+      <td>${c['Chemical Name']}</td>
+      <td>${c['Total Qty']}</td>
+      <td>${c['Unit']}</td>
+      <td>${c['Min Qty']}</td>
+      <td>${batchList}</td>
+      <td>${c['Location']}</td>
+      <td>Rs ${c['Cost']}</td>
+      <td>${status}</td>
+    </tr>`;
+  });
+  html += `</tbody></table></body></html>`;
+  win.document.write(html);
+  win.document.close();
+  win.print();
+  pushLog('Printed Inventory');
+}
+
+/* ----------------------------
+   Download Excel
+   ---------------------------- */
+function downloadExcel() {
+  if (!inventory.length) {
+    Swal.fire('Empty','No inventory data to export','info');
+    return;
+  }
+
+  const rows = [
+    ['Chemical Name','Location','Batches','Total Qty','Min Qty','Unit','Expiry Date','Cost per Unit']
+  ];
+  inventory.forEach(c => {
+    const batchList = (c.batches || []).map(b => b.batchNumber).join(' ');
+    rows.push([
+      c['Chemical Name'],
+      c['Location'] || '',
+      batchList,
+      c['Total Qty'] || 0,
+      c['Min Qty'] || 0,
+      c['Unit'] || '',
+      (c.batches && c.batches.length ? (c.batches[0].expiryDate || '') : ''),
+      c['Cost'] || 0
+    ]);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Inventory');
+  XLSX.writeFile(wb, 'chemical_inventory.xlsx');
+  pushLog('Downloaded Excel');
+}
+/* ----------------------------
+   Download / Upload Consumption Excel
+   ---------------------------- */
+/* ----------------------------
+   Helper: robust date parse (handles ISO, locale strings, Date objects, Excel serial numbers)
+   ---------------------------- */
+function parseExcelDate(value) {
+  if (value === undefined || value === null || value === '') return null;
+  // Already a Date
+  if (value instanceof Date) {
+    if (!isNaN(value.getTime())) return value;
+    return null;
+  }
+  // Excel serial number (numeric)
+  if (typeof value === 'number') {
+    // Convert Excel serial to JS date (approx.)
+    // Excel day 25569 -> 1970-01-01 offset
+    const js = new Date(Math.round((value - 25569) * 86400 * 1000));
+    if (!isNaN(js.getTime())) return js;
+  }
+  // Try native parse (ISO or locale)
+  let s = String(value).trim();
+  let d = new Date(s);
+  if (!isNaN(d.getTime())) return d;
+
+  // Try removing commas (some locale strings)
+  d = new Date(s.replace(/,/g, ''));
+  if (!isNaN(d.getTime())) return d;
+
+  // Try common dd/mm/yyyy or mm/dd/yyyy heuristic
+  const parts = s.split(/[\/\-\s:]+/).filter(Boolean);
+  if (parts.length >= 3) {
+    let a = parseInt(parts[0], 10), b = parseInt(parts[1], 10), c = parseInt(parts[2], 10);
+    // make basic guess: if year looks like 4 digits, use that as year
+    if (c >= 1000) {
+      // assume a=day, b=month, c=year
+      const tryDate = new Date(c, b - 1, a);
+      if (!isNaN(tryDate.getTime())) return tryDate;
+    } else {
+      // try day/month/year
+      const year = c < 100 ? (2000 + c) : c;
+      let tryDate = new Date(year, b - 1, a);
+      if (!isNaN(tryDate.getTime())) return tryDate;
+      // try swapped month/day
+      tryDate = new Date(year, a - 1, b);
+      if (!isNaN(tryDate.getTime())) return tryDate;
+    }
+  }
+
+  return null;
+}
+
+/* ----------------------------
+   Download / Upload Consumption Excel (full: events + totals)
+   - writes both human-friendly date and ISO date so upload is robust
+   ---------------------------- */
+function downloadConsumptionExcel() {
+  if ((!consumptionEvents || !consumptionEvents.length) && (!consumptionByChemical || !Object.keys(consumptionByChemical).length)) {
+    Swal.fire('Empty','No consumption data to export','info');
+    return;
+  }
+
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Detailed Events (include ISO date column)
+  if (consumptionEvents && consumptionEvents.length) {
+    const rows = [
+      ['Chemical Name','Quantity','Unit Cost (Rs)','Total Cost (Rs)','Date (Display)','DateISO']
+    ];
+    consumptionEvents.forEach(ev => {
+      const display = ev.dateISO ? (new Date(ev.dateISO)).toLocaleString() : '';
+      const iso = ev.dateISO ? ev.dateISO : (ev.date ? (new Date(ev.date)).toISOString() : '');
+      rows.push([
+        ev.chemical || '',
+        ev.qty || 0,
+        ev.unitCost || 0,
+        ev.cost || 0,
+        display,
+        iso
+      ]);
+    });
+    const wsEvents = XLSX.utils.aoa_to_sheet(rows);
+    XLSX.utils.book_append_sheet(wb, wsEvents, 'ConsumptionEvents');
+  }
+
+  // Sheet 2: Totals by Chemical
+  if (consumptionByChemical && Object.keys(consumptionByChemical).length) {
+    const rows2 = [['Chemical Name','Total Consumed Cost (Rs)']];
+    Object.entries(consumptionByChemical).forEach(([chem, total]) => {
+      rows2.push([chem, total]);
+    });
+    const wsTotals = XLSX.utils.aoa_to_sheet(rows2);
+    XLSX.utils.book_append_sheet(wb, wsTotals, 'TotalsByChemical');
+  }
+
+  XLSX.writeFile(wb, 'chemical_consumption.xlsx');
+  pushLog('Downloaded full Consumption Excel');
+}
+
+/* Robust upload: reads ConsumptionEvents (DateISO or display) and TotalsByChemical (optional) */
+function uploadConsumptionExcel(files) {
+  if (!files || !files[0]) {
+    Swal.fire("Error", "No file selected", "error");
+    return;
+  }
+  const file = files[0];
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: "array" });
+
+      // Reset local structures (we'll restore/append)
+      let newEvents = [];
+      let newTotals = {};
+
+      // --- Read ConsumptionEvents sheet if present ---
+      if (workbook.SheetNames.includes('ConsumptionEvents')) {
+        const sheet = workbook.Sheets['ConsumptionEvents'];
+        const json = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
+        for (let i = 1; i < json.length; i++) {
+          const row = json[i];
+          if (!row || !row[0]) continue;
+
+          // prefer ISO column (index 5). fallback to display column (index 4)
+          const isoCol = row[5];
+          const dispCol = row[4];
+          const anyCol = row[4] || row[5] || row[3] || null;
+
+          // parse date robustly
+          let parsedDate = null;
+          if (isoCol) parsedDate = parseExcelDate(isoCol);
+          if (!parsedDate && dispCol) parsedDate = parseExcelDate(dispCol);
+          if (!parsedDate && anyCol) parsedDate = parseExcelDate(anyCol);
+
+          const dateISO = parsedDate ? parsedDate.toISOString() : new Date().toISOString();
+
+          newEvents.push({
+            chemical: row[0] || '',
+            qty: parseFloat(row[1]) || 0,
+            unitCost: parseFloat(row[2]) || 0,
+            cost: parseFloat(row[3]) || 0,
+            dateISO
+          });
+        }
+      }
+
+      // --- Read TotalsByChemical sheet if present ---
+      if (workbook.SheetNames.includes('TotalsByChemical')) {
+        const sheet = workbook.Sheets['TotalsByChemical'];
+        const json = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
+        for (let i = 1; i < json.length; i++) {
+          const row = json[i];
+          if (!row || !row[0]) continue;
+          newTotals[row[0]] = parseFloat(row[1]) || 0;
+        }
+      }
+
+      // If Totals sheet absent, recompute totals from events
+      if (!Object.keys(newTotals).length && newEvents.length) {
+        newEvents.forEach(ev => {
+          newTotals[ev.chemical] = (newTotals[ev.chemical] || 0) + Number(ev.cost || 0);
+        });
+      }
+
+      // Replace app data with uploaded data
+      consumptionEvents = newEvents;
+      consumptionByChemical = newTotals;
+
+      // Persist & redraw everything
+      saveAll();
+      updateSummaryStats();        // daily/monthly/yearly cards
+      drawConsumptionChart();      // consumption-by-chemical (bar)
+      drawTrendChart();            // trend (line) — uses consumptionEvents
+      drawTopChemicals();          // top 10 this month — uses consumptionEvents
+      renderTable();               // refresh table + charts + UI
+      updateRevertButtonUI();
+
+      Swal.fire("Success", "Full consumption data restored from Excel.", "success");
+      pushLog("Consumption Excel uploaded and restored");
+    } catch (err) {
+      console.error(err);
+      Swal.fire("Error", "Failed to parse consumption file", "error");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/* ----------------------------
+   Init
+   ---------------------------- */
+function init() {
+  renderTable();
+  renderActivityLog();
+  updateWithdrawDropdown();
+  updateSummaryStats();
+  drawTrendChart();
+  drawTopChemicals();
+  updateRevertButtonUI();
+  populateAdminChemicalDropdown(); // ✅ initial fill
+
+  // Show low stock alert on app opening (if any)
+  const low = inventory.filter(c => getStatus(c) === 'Low Stock');
+  if (low && low.length) {
+    const names = low.slice(0,10).map(x=>x['Chemical Name']).join(', ') + (low.length>10? ', ...':'');
+    Swal.fire({icon:'warning', title:`${low.length} Low-stock chemicals`, html:`Examples: ${names}`, timer:6000, showConfirmButton:false});
+  }
+}
+init();
+
+
+/* ----------------------------
+   Splash screen: hide reliably and allow click/Esc to skip
+   ---------------------------- */
+(function setupSplash() {
+  const splash = document.getElementById('splashScreen');
+  if (!splash) return;
+  // Auto hide after 2500ms
+  function hideSplash() {
+    if (!splash) return;
+    splash.style.transition = 'opacity 0.9s ease';
+    splash.style.opacity = '0';
+    setTimeout(() => {
+      if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+    }, 900);
+  }
+  // Hide after short delay
+  window.addEventListener('load', () => setTimeout(hideSplash, 2500));
+  // Immediate hide on click or Esc
+  splash.addEventListener('click', hideSplash);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSplash(); });
+})();
+</script>
+</body>
+</html>
